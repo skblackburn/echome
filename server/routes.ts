@@ -47,6 +47,15 @@ const PLAN_LIMITS: Record<string, { echoes: number; messages: number | null; mil
   legacy: { echoes: 10, messages: null, milestones: null, heirs: 10, reflections: null, voiceEntries: null, photoMemories: null },
 };
 
+// Per-account photo memory overrides (test accounts), keyed by lowercase email.
+const PHOTO_LIMIT_OVERRIDES: Record<string, number> = {
+  "taenorhale@gmail.com": 25,
+};
+function photoLimitFor(user: { email?: string | null }, planLimit: number | null): number | null {
+  const override = PHOTO_LIMIT_OVERRIDES[(user.email || "").toLowerCase()];
+  return override !== undefined ? override : planLimit;
+}
+
 // Map Stripe price IDs to plan info
 const PRICE_TO_PLAN: Record<string, { plan: string; interval: string }> = {
   "price_1TMBkv8vT1Bw3iGUdGojRSkO": { plan: "personal", interval: "month" },
@@ -3620,15 +3629,16 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const user = await storage.getUserById(userId);
     const plan = user?.plan || "free";
     const limits = PLAN_LIMITS[plan];
-    if (limits.photoMemories !== null) {
+    const photoLimit = photoLimitFor(user!, limits.photoMemories);
+    if (photoLimit !== null) {
       const count = await storage.getPhotoMemoryCountByUser(userId);
-      if (count >= limits.photoMemories) {
+      if (count >= photoLimit) {
         discardFile(req.file.path);
         return res.status(403).json({
-          error: `Photo memory limit (${limits.photoMemories}) reached on the ${plan} plan. Upgrade to create more.`,
+          error: `Photo memory limit (${photoLimit}) reached on the ${plan} plan. Upgrade to create more.`,
           code: "PHOTO_MEMORY_LIMIT",
           current: count,
-          limit: limits.photoMemories,
+          limit: photoLimit,
           plan,
         });
       }
@@ -3709,11 +3719,12 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const plan = user.plan || "free";
     const limits = PLAN_LIMITS[plan];
     const count = await storage.getPhotoMemoryCountByUser(user.id);
+    const photoLimit = photoLimitFor(user, limits.photoMemories);
     res.json({
       plan,
-      limit: limits.photoMemories,
+      limit: photoLimit,
       current: count,
-      remaining: limits.photoMemories === null ? null : Math.max(0, limits.photoMemories - count),
+      remaining: photoLimit === null ? null : Math.max(0, photoLimit - count),
     });
   });
 
