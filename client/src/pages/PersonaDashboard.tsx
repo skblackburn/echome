@@ -89,6 +89,155 @@ function AnniversaryBanner({ persona }: { persona: Persona }) {
   );
 }
 
+// Persona photo with an initials fallback if the image is missing or fails to load.
+function HeroAvatar({ name, src }: { name: string; src?: string }) {
+  const [failed, setFailed] = useState(false);
+  if (src && !failed) {
+    return (
+      <img src={src} alt={name} onError={() => setFailed(true)}
+        className="w-20 h-20 rounded-full object-cover ring-2 ring-primary/25 flex-shrink-0" />
+    );
+  }
+  return (
+    <div className="w-20 h-20 rounded-full bg-primary/15 ring-2 ring-primary/20 flex items-center justify-center flex-shrink-0">
+      <span className="font-display font-semibold text-2xl text-primary">{name.slice(0, 2).toUpperCase()}</span>
+    </div>
+  );
+}
+
+// ── Personality & Values card ────────────────────────────────────────────────
+// Friendly labels for the answers saved by the Echo intake. Wording is neutral so
+// it reads correctly whether the Echo is about the user or someone else.
+const TRAIT_LABELS: Record<string, string> = {
+  description: "Description",
+  unique: "What makes them unique",
+  loved: "What they love",
+  extra: "Other notes",
+  value: "Core values",
+  love_language: "How love is shown",
+  comfort_style: "How comfort is given",
+  decision_making: "How decisions are made",
+  grounding: "What keeps them grounded",
+  childhood: "Childhood",
+  favorite_place: "Where home feels most like home",
+  sensory: "Sensory memories",
+  humor: "Humor & joy",
+  hard_times: "Hard times",
+  defining_moment: "Defining moments",
+  interview_childhood: "Childhood & early life",
+  interview_relationships: "Relationships & love",
+  interview_turning_points: "Turning points",
+  interview_wisdom: "Wisdom & lessons",
+  interview_legacy: "Legacy & meaning",
+};
+const TRAIT_ORDER = Object.keys(TRAIT_LABELS);
+// Short, list-like answers shown as chips; everything else is shown as readable text.
+const CHIP_CATEGORIES = new Set(["value"]);
+
+function traitLabel(category: string) {
+  if (TRAIT_LABELS[category]) return TRAIT_LABELS[category];
+  const spaced = category.replace(/[_-]+/g, " ").trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function TraitsCard({ traits, personaId }: { traits: Trait[]; personaId: number }) {
+  const [showAll, setShowAll] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const INITIAL_TEXT_ENTRIES = 3;
+
+  const grouped: Record<string, string[]> = {};
+  traits.forEach(t => {
+    const text = (t.content || "").trim();
+    if (!text) return;
+    (grouped[t.category] ||= []).push(text);
+  });
+  const categories = Object.keys(grouped).sort((x, y) => {
+    const ix = TRAIT_ORDER.indexOf(x), iy = TRAIT_ORDER.indexOf(y);
+    return (ix === -1 ? 999 : ix) - (iy === -1 ? 999 : iy);
+  });
+
+  const chipCats = categories.filter(c => CHIP_CATEGORIES.has(c));
+  const textCats = categories.filter(c => !CHIP_CATEGORIES.has(c));
+  const visibleText = showAll ? textCats : textCats.slice(0, INITIAL_TEXT_ENTRIES);
+
+  const toggle = (cat: string) =>
+    setExpanded(prev => {
+      const next = new Set(prev);
+      next.has(cat) ? next.delete(cat) : next.add(cat);
+      return next;
+    });
+
+  return (
+    <Card className="paper-surface" data-testid="card-personality-values">
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base font-semibold text-foreground">Personality &amp; Values</CardTitle>
+      </CardHeader>
+      <CardContent className="pt-0 space-y-5 min-w-0">
+        {chipCats.map(cat => {
+          const chips = Array.from(new Set(grouped[cat].flatMap(v => v.split(",").map(x => x.trim()).filter(Boolean))));
+          return (
+            <div key={cat}>
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">{traitLabel(cat)}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {chips.map(c => (
+                  <Badge key={c} variant="secondary" className="text-xs max-w-full whitespace-normal break-words">{c}</Badge>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+
+        {visibleText.map(cat => {
+          const body = grouped[cat].join("\n\n");
+          const isLong = body.length > 180;
+          const isOpen = expanded.has(cat);
+          return (
+            <div key={cat} className="min-w-0">
+              <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">{traitLabel(cat)}</div>
+              <p
+                className={cn(
+                  "text-sm text-foreground/90 leading-relaxed whitespace-pre-wrap break-words",
+                  isLong && !isOpen && "line-clamp-3"
+                )}
+              >
+                {body}
+              </p>
+              {isLong && (
+                <button
+                  type="button"
+                  onClick={() => toggle(cat)}
+                  className="mt-1 text-xs font-medium text-primary hover:underline"
+                  data-testid={`button-toggle-${cat}`}
+                >
+                  {isOpen ? "Show less" : "Read more"}
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        <div className="flex items-center justify-between pt-1 border-t border-border">
+          {textCats.length > INITIAL_TEXT_ENTRIES ? (
+            <button
+              type="button"
+              onClick={() => setShowAll(v => !v)}
+              className="text-xs font-medium text-primary hover:underline pt-3"
+              data-testid="button-show-all-traits"
+            >
+              {showAll ? "Show fewer" : `Show all ${textCats.length} answers`}
+            </button>
+          ) : <span />}
+          <Link href={`/persona/${personaId}/create`}>
+            <span className="text-xs font-medium text-muted-foreground hover:text-foreground cursor-pointer pt-3 inline-block">
+              Edit answers
+            </span>
+          </Link>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function PersonaDashboard() {
   const { id } = useParams<{ id: string }>();
   const personaId = parseInt(id);
@@ -187,12 +336,6 @@ export default function PersonaDashboard() {
   const dueMilestones = milestones.filter(m => m.status === "scheduled" && m.scheduledDate <= today);
   const upcomingMilestones = milestones.filter(m => m.status === "scheduled" && m.scheduledDate > today);
 
-  const traitsByCategory: Record<string, string[]> = {};
-  traits.forEach(t => {
-    if (!traitsByCategory[t.category]) traitsByCategory[t.category] = [];
-    traitsByCategory[t.category].push(t.content);
-  });
-
   // Echo health score
   let score = 0;
   if (persona.bio) score += 10;
@@ -270,17 +413,10 @@ export default function PersonaDashboard() {
 
         {/* Hero */}
         <div className="flex items-start gap-5">
-          {(persona as any).avatarUrl ? (
-            <img src={(persona as any).avatarUrl} alt={persona.name}
-              className="w-20 h-20 rounded-full object-cover ring-2 ring-primary/25 flex-shrink-0" />
-          ) : persona.photo ? (
-            <img src={`${API_BASE}/uploads/${persona.photo}`} alt={persona.name}
-              className="w-20 h-20 rounded-full object-cover ring-2 ring-border flex-shrink-0" />
-          ) : (
-            <div className="w-20 h-20 rounded-full bg-primary/15 ring-2 ring-primary/20 flex items-center justify-center flex-shrink-0">
-              <span className="font-display font-semibold text-2xl text-primary">{persona.name.slice(0, 2).toUpperCase()}</span>
-            </div>
-          )}
+          <HeroAvatar
+            name={persona.name}
+            src={(persona as any).avatarUrl || (persona.photo ? `${API_BASE}/uploads/${persona.photo}` : "")}
+          />
           <div className="flex-1">
             <div className="flex items-center gap-2 mb-0.5 flex-wrap">
               <h1 className="font-display text-xl font-semibold text-foreground">{persona.name}</h1>
@@ -439,25 +575,8 @@ export default function PersonaDashboard() {
           </div>
         </div>
 
-        {/* Traits preview */}
-        {traits.length > 0 && (
-          <Card className="paper-surface">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base font-semibold text-foreground">Personality & Values</CardTitle>
-            </CardHeader>
-            <CardContent className="pt-0 space-y-3">
-              {Object.entries(traitsByCategory).slice(0, 3).map(([cat, items]) => (
-                <div key={cat}>
-                  <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1 capitalize">{cat}</div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {items.slice(0, 4).map((item, i) => <Badge key={i} variant="secondary" className="text-xs">{item}</Badge>)}
-                    {items.length > 4 && <Badge variant="outline" className="text-xs text-muted-foreground">+{items.length - 4} more</Badge>}
-                  </div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        )}
+        {/* Personality & Values */}
+        {traits.length > 0 && <TraitsCard traits={traits} personaId={personaId} />}
 
         {/* ── Settings link (replaces Danger Zone — delete moved to Settings) ── */}
         {!isInherited && (
