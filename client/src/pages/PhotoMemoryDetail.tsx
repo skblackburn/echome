@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { Layout } from "@/components/Layout";
@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
-import { Loader2, Pencil, Trash2, Save, Check, X } from "lucide-react";
+import { Loader2, Pencil, Trash2, Save, Check, X, ImageOff, Upload } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Persona, PhotoMemory } from "@shared/schema";
@@ -20,6 +20,9 @@ export default function PhotoMemoryDetail() {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
+  const [imgFailed, setImgFailed] = useState(false);
+  const [imgVersion, setImgVersion] = useState(0);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const id = parseInt(params.id || "0");
 
@@ -48,6 +51,24 @@ export default function PhotoMemoryDetail() {
     onError: (err: Error) => {
       toast({ title: "Save failed", description: err.message, variant: "destructive" });
     },
+  });
+
+  const replaceMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const fd = new FormData();
+      fd.append("photo", file);
+      const res = await fetch(`/api/photo-memories/${id}/photo`, { method: "PUT", body: fd, credentials: "include" });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Upload failed");
+      return res.json() as Promise<PhotoMemory>;
+    },
+    onSuccess: () => {
+      setImgFailed(false);
+      setImgVersion(v => v + 1);
+      queryClient.invalidateQueries({ queryKey: [`/api/photo-memories/${id}`] });
+      queryClient.invalidateQueries({ queryKey: ["/api/photo-memories"] });
+      toast({ title: "Photo replaced" });
+    },
+    onError: (e: Error) => toast({ title: "Couldn't replace photo", description: e.message, variant: "destructive" }),
   });
 
   const titleMutation = useMutation({
@@ -136,13 +157,36 @@ export default function PhotoMemoryDetail() {
     <Layout backTo={folderBackTo} backLabel="Folder" title={persona?.name || "Photo Memory"}>
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-6 space-y-4">
         {/* Photo */}
-        <div className="rounded-lg overflow-hidden border border-border">
-          <img
-            src={`/api/photo-memories/photo/${photoMemory.id}`}
-            alt="Photo memory"
-            className="w-full max-h-96 object-contain bg-muted"
-          />
-        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          className="hidden"
+          data-testid="input-replace-photo"
+          onChange={e => { const f = e.target.files?.[0]; if (f) replaceMutation.mutate(f); e.target.value = ""; }}
+        />
+        {imgFailed ? (
+          <div className="rounded-lg border border-dashed border-border bg-muted/40 px-6 py-10 text-center space-y-3">
+            <ImageOff className="h-8 w-8 mx-auto text-muted-foreground" />
+            <div>
+              <p className="text-base font-semibold text-foreground">This photo isn't available</p>
+              <p className="text-sm text-muted-foreground mt-1">Your description is safe. Add the photo again to see it here.</p>
+            </div>
+            <Button onClick={() => fileRef.current?.click()} disabled={replaceMutation.isPending} data-testid="button-replace-photo">
+              {replaceMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Upload className="h-4 w-4 mr-2" />}
+              Add photo again
+            </Button>
+          </div>
+        ) : (
+          <div className="rounded-lg overflow-hidden border border-border">
+            <img
+              src={`/api/photo-memories/photo/${photoMemory.id}?v=${imgVersion}`}
+              alt="Photo memory"
+              onError={() => setImgFailed(true)}
+              className="w-full max-h-96 object-contain bg-muted"
+            />
+          </div>
+        )}
 
         {/* Title */}
         <div className="min-h-[2.5rem] flex items-center gap-2">

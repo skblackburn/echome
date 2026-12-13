@@ -16,7 +16,7 @@ import connectPgSimple from "connect-pg-simple";
 import pg from "pg";
 import MemoryStore from "memorystore";
 import Stripe from "stripe";
-import { storage, db } from "./storage";
+import { storage, db, saveBlob, getBlob, deleteBlob } from "./storage";
 import { sendWelcomeEmail, sendHeirInvitationEmail, sendTransferExecutedEmail, sendHeirClaimedEmail, sendLetterDeliveryEmail, sendLetterAuthorReminder } from "./email";
 import { deliverSealedLetters } from "./letter-worker";
 import {
@@ -67,12 +67,59 @@ declare global {
   }
 }
 
+// ── Durable uploads ─────────────────────────────────────────────────────────
+// Local disk is ephemeral on the host, so every upload is mirrored into Postgres
+// and restored on demand if the disk copy has disappeared (e.g. after a deploy).
+const blobKey = (abs: string) => path.relative(process.cwd(), abs).split(path.sep).join("/");
+
+async function backupFile(abs: string, mime?: string) {
+  try {
+    const buf = await fs.promises.readFile(abs);
+    if (buf.length <= 25 * 1024 * 1024) await saveBlob(blobKey(abs), buf, mime);
+  } catch (e) {
+    console.error("[uploads] backup failed", e);
+  }
+}
+
+async function ensureFile(abs: string): Promise<boolean> {
+  if (fs.existsSync(abs)) return true;
+  try {
+    const buf = await getBlob(blobKey(abs));
+    if (!buf) return false;
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, buf);
+    return true;
+  } catch (e) {
+    console.error("[uploads] restore failed", e);
+    return false;
+  }
+}
+
+function discardFile(abs: string) {
+  try { if (fs.existsSync(abs)) fs.unlinkSync(abs); } catch {}
+  void deleteBlob(blobKey(abs));
+}
+
+// multer disk storage that also backs each file up to the database
+function durableDiskStorage(opts: Parameters<typeof multer.diskStorage>[0]): multer.StorageEngine {
+  const disk = multer.diskStorage(opts);
+  return {
+    _handleFile(req, file, cb) {
+      disk._handleFile(req, file, (err, info) => {
+        if (err) return cb(err);
+        backupFile((info as any).path, file.mimetype).finally(() => cb(null, info));
+      });
+    },
+    _removeFile(req, file, cb) { disk._removeFile(req, file, cb); },
+  };
+}
+
 // Configure multer for file uploads
 const uploadDir = path.join(process.cwd(), "server/uploads");
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
 const upload = multer({
-  storage: multer.diskStorage({
+  storage: durableDiskStorage({
     destination: uploadDir,
     filename: (_req, file, cb) => {
       const unique = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
@@ -89,7 +136,7 @@ const audioUploadDir = path.join(process.cwd(), "uploads/journal-audio");
 if (!fs.existsSync(audioUploadDir)) fs.mkdirSync(audioUploadDir, { recursive: true });
 
 const audioUpload = multer({
-  storage: multer.diskStorage({
+  storage: durableDiskStorage({
     destination: (_req, _file, cb) => {
       cb(null, audioUploadDir);
     },
@@ -1118,7 +1165,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   // will be implemented in the R2 migration (see photo-storage-audit.md PR C).
   app.use("/uploads", requireAuth, async (req, res, next) => {
     const filePath = path.join(uploadDir, path.basename(req.path));
-    if (fs.existsSync(filePath)) {
+    if (await ensureFile(filePath)) {
       res.sendFile(filePath);
     } else {
       next();
@@ -1414,7 +1461,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const documentType = (req.body.documentType as string) === "character" ? "character" : "voice";
 
     if (size > 10 * 1024 * 1024) {
-      fs.unlinkSync(filePath);
+      discardFile(filePath);
       return res.status(400).json({ error: "File too large (max 10MB)" });
     }
 
@@ -1437,7 +1484,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       }
 
       // Clean up the temp file
-      fs.unlinkSync(filePath);
+      discardFile(filePath);
 
       extractedText = extractedText.trim();
       if (!extractedText) {
@@ -1467,7 +1514,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
       res.json(memory);
     } catch (e) {
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      discardFile(filePath);
       res.status(500).json({ error: `Failed to parse document: ${String(e)}` });
     }
   });
@@ -3089,7 +3136,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
         const monthlyVoice = await storage.getMonthlyVoiceEntryCount(userId);
         if (monthlyVoice >= limits.voiceEntries) {
           // Clean up uploaded file
-          if (req.file) fs.unlinkSync(req.file.path);
+          if (req.file) discardFile(req.file.path);
           return res.status(403).json({
             error: `You've used all ${limits.voiceEntries} voice entries this month. Upgrade for unlimited voice journaling.`,
             code: "VOICE_LIMIT",
@@ -3109,6 +3156,8 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
       if (!fs.existsSync(userDir)) fs.mkdirSync(userDir, { recursive: true });
       const finalPath = path.join(userDir, req.file.filename);
       fs.renameSync(req.file.path, finalPath);
+      void deleteBlob(blobKey(req.file.path));
+      await backupFile(finalPath, req.file.mimetype);
 
       const audioUrl = `/uploads/journal-audio/${userId}/${req.file.filename}`;
       const durationSeconds = req.body.duration ? parseInt(req.body.duration) : null;
@@ -3210,7 +3259,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (!entry.audioUrl) return res.status(404).json({ error: "No audio for this entry" });
 
     const filePath = path.join(process.cwd(), entry.audioUrl);
-    if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Audio file not found" });
+    if (!(await ensureFile(filePath))) return res.status(404).json({ error: "Audio file not found" });
 
     res.sendFile(filePath);
   });
@@ -3528,7 +3577,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   if (!fs.existsSync(photoUploadDir)) fs.mkdirSync(photoUploadDir, { recursive: true });
 
   const photoUpload = multer({
-    storage: multer.diskStorage({
+    storage: durableDiskStorage({
       destination: (req: any, _file: any, cb: any) => {
         const userId = req.user?.id || "unknown";
         const userDir = path.join(photoUploadDir, String(userId));
@@ -3554,14 +3603,14 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     const userId = req.user!.id;
     const personaId = parseInt(req.body.personaId);
     if (isNaN(personaId)) {
-      if (req.file) fs.unlinkSync(req.file.path);
+      if (req.file) discardFile(req.file.path);
       return res.status(400).json({ error: "personaId is required" });
     }
 
     // Verify persona ownership
     const persona = await storage.getPersona(personaId);
     if (!persona || persona.userId !== userId) {
-      if (req.file) fs.unlinkSync(req.file.path);
+      if (req.file) discardFile(req.file.path);
       return res.status(403).json({ error: "Not authorized" });
     }
 
@@ -3574,7 +3623,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (limits.photoMemories !== null) {
       const count = await storage.getPhotoMemoryCountByUser(userId);
       if (count >= limits.photoMemories) {
-        fs.unlinkSync(req.file.path);
+        discardFile(req.file.path);
         return res.status(403).json({
           error: `Photo memory limit (${limits.photoMemories}) reached on the ${plan} plan. Upgrade to create more.`,
           code: "PHOTO_MEMORY_LIMIT",
@@ -3749,8 +3798,25 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
     if (pm.userId !== req.user!.id) return res.status(403).json({ error: "Not authorized" });
 
     const filePath = path.join(process.cwd(), pm.photoUrl);
-    if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Photo file not found" });
+    if (!(await ensureFile(filePath))) return res.status(404).json({ error: "Photo file not found" });
     res.sendFile(filePath);
+  });
+
+  // PUT /api/photo-memories/:id/photo — replace the image (e.g. if the original was lost)
+  app.put("/api/photo-memories/:id/photo", requireAuth, photoUpload.single("photo"), async (req, res) => {
+    const id = parseInt(req.params.id);
+    if (isNaN(id)) { if (req.file) discardFile(req.file.path); return res.status(400).json({ error: "Invalid ID" }); }
+    const pm = await storage.getPhotoMemoryById(id);
+    if (!pm || pm.userId !== req.user!.id) {
+      if (req.file) discardFile(req.file.path);
+      return res.status(pm ? 403 : 404).json({ error: pm ? "Not authorized" : "Not found" });
+    }
+    if (!req.file) return res.status(400).json({ error: "No photo uploaded" });
+    const newUrl = `/uploads/photo-memories/${req.user!.id}/${req.file.filename}`;
+    const oldPath = path.join(process.cwd(), pm.photoUrl);
+    const updated = await storage.updatePhotoMemory(id, { photoUrl: newUrl });
+    if (oldPath !== req.file.path) discardFile(oldPath);
+    res.json(updated);
   });
 
   // DELETE /api/photo-memories/:id — delete photo memory (and linked memory doc)
@@ -3768,7 +3834,7 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
 
     // Delete photo file
     const filePath = path.join(process.cwd(), pm.photoUrl);
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    discardFile(filePath);
 
     await storage.deletePhotoMemory(id);
     res.json({ success: true });

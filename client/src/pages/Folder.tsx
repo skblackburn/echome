@@ -29,6 +29,18 @@ interface FolderData {
   timeline: any[];
 }
 
+function PhotoThumb({ src }: { src: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="h-11 w-11 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
+        <Camera className="h-5 w-5 text-muted-foreground" />
+      </div>
+    );
+  }
+  return <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="h-11 w-11 rounded-lg object-cover bg-muted flex-shrink-0" />;
+}
+
 function DeliveryBadge({ item }: { item: any }) {
   if (item.deliveryRuleType === "sealed_until_passing") {
     return <Badge className="text-xs gap-1 rounded-full px-2.5 py-0.5 bg-muted text-muted-foreground border-0 font-normal"><Lock className="h-3 w-3" />Sealed</Badge>;
@@ -75,12 +87,7 @@ function TimelineItem({ item, personaId }: { item: any; personaId: number }) {
     <Link href={href}>
       <div className="flex items-center gap-4 px-4 py-4 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-muted/20 transition-all cursor-pointer group paper-surface">
         {type === "photo" ? (
-          <img
-            src={`${API_BASE}/api/photo-memories/photo/${item.id}`}
-            alt=""
-            loading="lazy"
-            className="h-11 w-11 rounded-lg object-cover bg-muted flex-shrink-0"
-          />
+          <PhotoThumb src={`${API_BASE}/api/photo-memories/photo/${item.id}`} />
         ) : (
           <div className="p-2.5 rounded-lg bg-muted group-hover:bg-primary/10 transition-colors flex-shrink-0">
             <TypeIcon type={type} />

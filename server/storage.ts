@@ -36,8 +36,31 @@ if (!DATABASE_URL) {
 const client = postgres(DATABASE_URL, { ssl: "require" });
 export const db = drizzle(client, { schema });
 
+// ── Durable file backup ──────────────────────────────────────────────────────
+// Uploaded files live on the server's local disk, which is wiped on every deploy.
+// Each upload is also stored in Postgres so it can be restored when missing.
+export async function saveBlob(key: string, data: Buffer, mime?: string) {
+  await client`
+    INSERT INTO file_blobs (path, mime, data) VALUES (${key}, ${mime || null}, ${data})
+    ON CONFLICT (path) DO UPDATE SET data = EXCLUDED.data, mime = EXCLUDED.mime`;
+}
+export async function getBlob(key: string): Promise<Buffer | null> {
+  const rows = await client`SELECT data FROM file_blobs WHERE path = ${key}`;
+  return rows.length ? Buffer.from(rows[0].data as Buffer) : null;
+}
+export async function deleteBlob(key: string) {
+  await client`DELETE FROM file_blobs WHERE path = ${key}`.catch(() => {});
+}
+
 // ── Create all tables if they don't exist ─────────────────────────────────────
 export async function initDb() {
+  await client`
+    CREATE TABLE IF NOT EXISTS file_blobs (
+      path TEXT PRIMARY KEY,
+      mime TEXT,
+      data BYTEA NOT NULL,
+      created_at TIMESTAMP DEFAULT NOW()
+    )`;
   await client`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY,
