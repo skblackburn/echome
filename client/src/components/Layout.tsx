@@ -28,14 +28,14 @@ export function Layout({ children, backTo, backLabel, title, actions }: LayoutPr
     <div className="min-h-screen bg-background flex flex-col">
       {/* Header — simplified: Back ← | Title · Settings */}
       <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-sm">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
 
           {/* Left: back button or wordmark */}
           <div className="flex items-center gap-2 min-w-0">
             {backTo ? (
               <Link href={backTo}>
-                <Button variant="ghost" size="sm" className="gap-1.5 -ml-2 text-muted-foreground hover:text-foreground px-2.5">
-                  <ArrowLeft className="h-4 w-4 flex-shrink-0" />
+                <Button variant="ghost" size="sm" className="gap-1.5 -ml-2 text-foreground/70 hover:text-foreground px-2.5 [&_svg]:size-5">
+                  <ArrowLeft className="h-5 w-5 flex-shrink-0" />
                   <span className="truncate max-w-[120px]">{backLabel || "Back"}</span>
                 </Button>
               </Link>
@@ -53,40 +53,41 @@ export function Layout({ children, backTo, backLabel, title, actions }: LayoutPr
           </div>
 
           {/* Right: actions + Settings + theme */}
-          <div className="flex items-center gap-1 flex-shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-1 flex-shrink-0">
             {actions}
             <Button
               variant="ghost"
               size="icon"
               onClick={() => setIsDark(d => !d)}
-              className="text-muted-foreground hover:text-foreground h-8 w-8"
+              className="text-foreground/70 hover:text-foreground h-10 w-10 sm:h-11 sm:w-11 [&_svg]:size-6"
               aria-label="Toggle theme"
               data-testid="button-theme-toggle"
             >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {isDark ? <Sun className="h-6 w-6" /> : <Moon className="h-6 w-6" />}
             </Button>
             {user && (
               <Link href="/profile">
-                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" title="Profile">
-                  <User className="h-4 w-4" />
+                <Button variant="ghost" size="icon" className="h-10 w-10 sm:h-11 sm:w-11 [&_svg]:size-6 text-foreground/70 hover:text-foreground" title="Profile" aria-label="Profile">
+                  <User className="h-6 w-6" />
                 </Button>
               </Link>
             )}
             {user && (
               <Link href="/settings">
-                <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground" title="Settings">
-                  <Settings className="h-4 w-4" />
+                <Button variant="ghost" size="icon" className="h-10 w-10 sm:h-11 sm:w-11 [&_svg]:size-6 text-foreground/70 hover:text-foreground" title="Settings" aria-label="Settings">
+                  <Settings className="h-6 w-6" />
                 </Button>
               </Link>
             )}
             {user && (
               <Button
                 variant="ghost" size="icon"
-                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                className="h-10 w-10 sm:h-11 sm:w-11 [&_svg]:size-6 text-foreground/70 hover:text-foreground"
                 title="Sign out"
+                aria-label="Sign out"
                 onClick={async () => { await logout(); window.location.href = "/#/"; }}
               >
-                <LogOut className="h-4 w-4" />
+                <LogOut className="h-6 w-6" />
               </Button>
             )}
           </div>
