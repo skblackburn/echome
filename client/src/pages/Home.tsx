@@ -12,6 +12,9 @@ import { useAuth } from "@/lib/auth";
 import { useLocation } from "wouter";
 import type { Persona } from "@shared/schema";
 import { cn } from "@/lib/utils";
+import { folderRichness } from "@/lib/richness";
+
+const API_BASE = "__PORT_5000__".startsWith("__") ? "" : "__PORT_5000__";
 
 interface SubscriptionInfo {
   plan: string;
@@ -122,43 +125,34 @@ function PersonaCard({ persona }: { persona: Persona & { _isInherited?: boolean;
 
 // ── Progress bar component ────────────────────────────────────────────────────
 function FolderProgress({ persona }: { persona: Persona }) {
-  const { data: memories } = useQuery({
-    queryKey: ["/api/personas", persona.id, "memories"],
+  // Same data source and formula as the profile page, so the numbers always match.
+  const { data } = useQuery<{ persona: Persona; traits: any[]; memories: any[]; media: any[] }>({
+    queryKey: ["/api/personas", persona.id, "summary"],
     queryFn: async () => {
-      const res = await fetch(`/api/personas/${persona.id}/memories`);
+      const res = await fetch(`${API_BASE}/api/personas/${persona.id}/summary`);
+      if (!res.ok) throw new Error("Not found");
       return res.json();
     },
   });
 
-  const memoryCount = Array.isArray(memories) ? memories.length : 0;
-  const hasPhoto = !!(persona.photo || (persona as any).avatarUrl);
-  const hasBio = !!persona.bio;
-  const hasSpouse = !!(persona as any).spouse;
-
-  // Score out of 100
-  let score = 0;
-  if (hasBio) score += 15;
-  if (hasPhoto) score += 10;
-  if (hasSpouse) score += 10;
-  if (memoryCount >= 1) score += 20;
-  if (memoryCount >= 3) score += 20;
-  if (memoryCount >= 5) score += 15;
-  if (memoryCount >= 10) score += 10;
-  score = Math.min(score, 100);
-
-  const label = score < 25 ? "Just getting started" : score < 50 ? "Building nicely" : score < 75 ? "Getting rich" : "Full and rich";
+  const { score, label, tone } = folderRichness({
+    persona: data?.persona ?? persona,
+    traits: data?.traits ?? [],
+    memories: data?.memories ?? [],
+    media: data?.media ?? [],
+  });
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between text-xs">
         <span className="font-medium text-foreground">{persona.name}'s Folder</span>
-        <span className={cn("font-medium", score < 25 ? "text-muted-foreground" : score < 75 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400")}>
+        <span className={cn("font-medium", tone === "low" ? "text-muted-foreground" : tone === "mid" ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400")}>
           {score}% · {label}
         </span>
       </div>
       <div className="w-full bg-muted rounded-full h-2.5">
         <div
-          className={cn("h-2.5 rounded-full transition-all duration-500", score < 25 ? "bg-muted-foreground/40" : score < 75 ? "bg-amber-500" : "bg-emerald-500")}
+          className={cn("h-2.5 rounded-full transition-all duration-500", tone === "low" ? "bg-muted-foreground/40" : tone === "mid" ? "bg-amber-500" : "bg-emerald-500")}
           style={{ width: `${score}%` }}
         />
       </div>

@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import type { Persona, Trait, Memory, Media } from "@shared/schema";
 import { cn } from "@/lib/utils";
+import { folderRichness, countAnsweredSections } from "@/lib/richness";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 
@@ -331,25 +332,16 @@ export default function PersonaDashboard() {
   const storyCount = memories.filter(m => m.type !== "document").length;
   const totalFolderItems = memories.length; // total memories including docs
   const echoUnlocked = totalFolderItems >= 2; // Echo visible after 2 memories
+  const isSelfPersona = persona.relationship === "myself" || (persona as any).selfMode === true;
+  const sectionsAnswered = countAnsweredSections(traits);
 
   const today = new Date().toISOString().split("T")[0];
   const dueMilestones = milestones.filter(m => m.status === "scheduled" && m.scheduledDate <= today);
   const upcomingMilestones = milestones.filter(m => m.status === "scheduled" && m.scheduledDate > today);
 
-  // Echo health score
-  let score = 0;
-  if (persona.bio) score += 10;
-  if (persona.pronouns) score += 5;
-  if (persona.birthYear) score += 5;
-  if (persona.spouse) score += 10;
-  if (traits.length > 0) score += Math.min(traits.length * 3, 15);
-  if (storyCount > 0) score += Math.min(storyCount * 5, 20);
-  if (docCount > 0) score += 15;
-  if (audioCount > 0) score += 20;
-  score = Math.min(score, 100);
-
-  const scoreColor = score >= 70 ? "text-emerald-600 dark:text-emerald-400" : score >= 40 ? "text-amber-600 dark:text-amber-400" : "text-rose-500";
-  const scoreLabel = score >= 70 ? "Rich & detailed" : score >= 40 ? "Good foundation" : "Just getting started";
+  // Folder richness — shared with the home page so both always show the same number
+  const { score, label: scoreLabel, tone } = folderRichness({ persona, traits, memories, media });
+  const scoreColor = tone === "high" ? "text-emerald-600 dark:text-emerald-400" : tone === "mid" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground";
 
   return (
     <Layout backTo="/dashboard" backLabel="Home" title={persona.name}>
@@ -440,7 +432,7 @@ export default function PersonaDashboard() {
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm font-medium text-foreground">Echo Richness</span>
+              <span className="text-sm font-medium text-foreground">Folder richness</span>
             </div>
             <div className="flex items-center gap-2">
               <span className={cn("text-sm font-semibold", scoreColor)}>{score}%</span>
@@ -448,7 +440,7 @@ export default function PersonaDashboard() {
             </div>
           </div>
           <div className="w-full bg-muted rounded-full h-2">
-            <div className={cn("h-2 rounded-full transition-all", score >= 70 ? "bg-emerald-500" : score >= 40 ? "bg-amber-500" : "bg-rose-400")}
+            <div className={cn("h-2 rounded-full transition-all", tone === "high" ? "bg-emerald-500" : tone === "mid" ? "bg-amber-500" : "bg-muted-foreground/40")}
               style={{ width: `${score}%` }} />
           </div>
         </div>
@@ -522,6 +514,34 @@ export default function PersonaDashboard() {
             </Link>
           )}
         </div>
+
+        {/* Guided questions — always reachable once the Echo card becomes "Speak with" */}
+        {echoUnlocked && !isInherited && (
+          <Link href={`/persona/${personaId}/create`} className="block">
+            <Card className="cursor-pointer transition-all hover:-translate-y-0.5 border border-primary/30 hover:border-primary/60" data-testid="card-guided-questions">
+              <CardContent className="p-5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2 rounded-md bg-primary/10 flex-shrink-0"><Brain className="h-5 w-5 text-primary" /></div>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-foreground">
+                      {sectionsAnswered === 0
+                        ? (isSelfPersona ? "Answer questions about you" : `Answer questions about ${firstName}`)
+                        : sectionsAnswered < 4
+                          ? "Continue the questions"
+                          : (isSelfPersona ? "Review or edit your answers" : `Review or edit ${firstName}'s answers`)}
+                    </div>
+                    <div className="text-sm text-muted-foreground">
+                      {sectionsAnswered === 0
+                        ? "Guided questions · about 10 minutes"
+                        : `${sectionsAnswered} of 4 sections answered`}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="h-5 w-5 text-muted-foreground flex-shrink-0" />
+              </CardContent>
+            </Card>
+          </Link>
+        )}
 
         {/* SECONDARY — Supporting features, clearly labelled */}
         <div className="space-y-2">
