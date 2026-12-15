@@ -1332,14 +1332,18 @@ export async function registerRoutes(httpServer: Server, app: Express): Promise<
   app.put("/api/personas/:id/traits", requireAuth, async (req, res) => {
     const persona = await verifyPersonaOwnership(req, res);
     if (!persona) return;
-    const { traits } = req.body as { traits: { category: string; content: string }[] };
-    const created = await storage.bulkReplaceTrait(persona.id, traits.map(t => ({
+    const { traits, categories } = req.body as { traits: { category: string; content: string }[]; categories?: string[] };
+    const rows = traits.map(t => ({
       personaId: persona.id,
       ...t,
       contributorUserId: req.user!.id,
       contributorRelationship: "creator",
       perspectiveType: "self",
-    })));
+    }));
+    // When categories are given, only those answers are replaced (other steps stay intact).
+    const created = Array.isArray(categories)
+      ? await storage.replaceTraitCategories(persona.id, categories, rows)
+      : await storage.bulkReplaceTrait(persona.id, rows);
     res.json(created);
   });
 

@@ -1,6 +1,6 @@
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { eq, desc, and, lte, gte, isNull } from "drizzle-orm";
+import { eq, desc, and, lte, gte, isNull, inArray } from "drizzle-orm";
 import * as schema from "@shared/schema";
 import * as fs from "fs";
 import * as path from "path";
@@ -538,6 +538,7 @@ export interface IStorage {
   getTraits(personaId: number): Promise<Trait[]>;
   createTrait(data: InsertTrait): Promise<Trait>;
   bulkReplaceTrait(personaId: number, traits: InsertTrait[]): Promise<Trait[]>;
+  replaceTraitCategories(personaId: number, categories: string[], traits: InsertTrait[]): Promise<Trait[]>;
   deleteTrait(id: number): Promise<void>;
 
   // Memories
@@ -734,6 +735,14 @@ export class PgStorage implements IStorage {
   }
   async bulkReplaceTrait(personaId: number, traits: InsertTrait[]): Promise<Trait[]> {
     await db.delete(schema.traits).where(eq(schema.traits.personaId, personaId));
+    if (traits.length === 0) return [];
+    return db.insert(schema.traits).values(traits).returning();
+  }
+  // Replace only the given categories, leaving every other saved answer untouched.
+  async replaceTraitCategories(personaId: number, categories: string[], traits: InsertTrait[]): Promise<Trait[]> {
+    if (categories.length) {
+      await db.delete(schema.traits).where(and(eq(schema.traits.personaId, personaId), inArray(schema.traits.category, categories), eq(schema.traits.contributorRelationship, "creator")));
+    }
     if (traits.length === 0) return [];
     return db.insert(schema.traits).values(traits).returning();
   }

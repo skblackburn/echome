@@ -1055,15 +1055,48 @@ export default function EchoCreate() {
   const lastOtherRelationship = useRef<string | null>(null);
   const [switchingWho, setSwitchingWho] = useState(false);
 
+  // Saves one step's answers. Only this step's categories are replaced, so earlier
+  // steps are never overwritten, and clearing a field removes that answer.
   const saveTraits = useCallback(async (traits: { category: string; content: string }[]) => {
     const filtered = traits.filter(t => t.content.trim());
-    if (!filtered.length) return;
-    await fetch(`${API_BASE}/api/personas/${personaId}/traits`, {
+    const res = await fetch(`${API_BASE}/api/personas/${personaId}/traits`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ traits: filtered }),
+      body: JSON.stringify({ traits: filtered, categories: traits.map(t => t.category) }),
     });
-  }, [personaId]);
+    if (!res.ok) throw new Error("Could not save");
+    queryClient.invalidateQueries({ queryKey: ["/api/personas"] });
+  }, [personaId, queryClient]);
+
+  // Load previously saved answers so reopening shows them instead of a blank form.
+  const { data: savedTraits, isLoading: traitsLoading } = useQuery<{ category: string; content: string }[]>({
+    queryKey: ["/api/personas", personaId, "traits"],
+    queryFn: async () => {
+      const res = await fetch(`${API_BASE}/api/personas/${personaId}/traits`);
+      if (!res.ok) return [];
+      return res.json();
+    },
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+  const hydrated = useRef(false);
+  if (savedTraits && !hydrated.current) {
+    hydrated.current = true;
+    const get = (c: string) => savedTraits.filter(t => t.category === c).map(t => t.content).join("\n\n");
+    const list = (c: string) => get(c).split(/,\s*/).map(x => x.trim()).filter(Boolean);
+    const places = list("favorite_place");
+    const s1: Step1Data = { description: get("description"), unique: get("unique"), loved: get("loved"), extra: get("extra") };
+    const s2: Step2Data = { values: list("value"), valuesOther: "", showedLove: get("love_language"), comforted: get("comfort_style"), decisions: list("decision_making"), decisionsOther: "", grounded: get("grounding") };
+    const s3: Step3Data = { childhood: get("childhood"), places: places.filter(p => PLACES_OPTIONS.includes(p)), placesOther: places.filter(p => !PLACES_OPTIONS.includes(p)).join(", "), sensory: get("sensory"), humor: get("humor"), hardTimes: get("hard_times"), defining: get("defining_moment") };
+    const s4: Step4Data = { childhood: get("interview_childhood"), relationships: get("interview_relationships"), turningPoints: get("interview_turning_points"), wisdom: get("interview_wisdom"), legacy: get("interview_legacy") };
+    setStep1Data(s1); setStep2Data(s2); setStep3Data(s3); setStep4Data(s4);
+    // Returning users land on the checklist (with Edit buttons); otherwise resume at the first unfinished step.
+    const has1 = s1.description.trim().length > 0;
+    const has2 = s2.values.length > 0;
+    const has3 = Object.values(s3).some(v => (Array.isArray(v) ? v.length > 0 : String(v).trim().length > 0));
+    const has4 = Object.values(s4).some(v => v.trim().length > 0);
+    setStep(!has1 ? 1 : !has2 ? 2 : !has3 ? 3 : !has4 ? 4 : 8);
+  }
 
   const savePersonaBio = useCallback(async (bio: string) => {
     if (!bio.trim()) return;
@@ -1173,7 +1206,7 @@ export default function EchoCreate() {
     finally { setSaving(false); }
   };
 
-  if (isLoading || !persona) {
+  if (isLoading || traitsLoading || !persona) {
     return (
       <Layout backTo={`/persona/${personaId}`} backLabel="Profile">
         <div className="max-w-2xl mx-auto px-4 py-16 text-center">
